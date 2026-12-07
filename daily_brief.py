@@ -43,12 +43,15 @@ def radar(*args):
     return command("python3", "radar.py", "--questions-dir", directory, *args, stdout=subprocess.PIPE).stdout
 
 
-def model(prompt, schema, work, search=False):
+def model(prompt, schema, work, search=False, research_only=False):
     work.mkdir(exist_ok=True, parents=True)
     spec = work / "schema.json"
     answer = work / "answer.json"
     write(spec, json.dumps(schema))
     args = ["codex", "-a", "never"]
+    if research_only:
+        for feature in ("shell_tool", "unified_exec", "plugins", "multi_agent"):
+            args += ["--disable", feature]
     if search:
         args.append("--search")
     args += ["exec", "--json", "--ephemeral", "-s", "read-only", "--output-schema", str(spec),

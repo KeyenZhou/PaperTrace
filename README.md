@@ -22,11 +22,12 @@ plan 离线展示源和命中词。scan 读取配置中的 Atom、RSS、论文�
 
 ## 团队追踪问题
 
-「前沿技术追踪」的定时早报及飞书群内问答使用同一份群专属问题。部署时通过环境变量 `PAPERTRACE_CHAT_ID` 或本地文件 `runs/daily-chat-id` 指定目标群，并将 `questions/chats/<chat_id>` 链接到 `../groups/frontier-tech`。查看或新增该群问题：
+「前沿技术追踪」的定时早报及飞书群内问答使用同一份群专属问题。部署时通过环境变量 `PAPERTRACE_CHAT_ID` 或本地文件 `runs/daily-chat-id` 指定目标群。群问题直接保存在 `questions/chats/<chat_id>/`。首次部署可从 `questions/groups/frontier-tech/` 复制初始模板。查看或新增该群问题：
 
-    python3 radar.py --questions-dir questions/groups/frontier-tech questions list
+    chat_id=${PAPERTRACE_CHAT_ID:-$(cat runs/daily-chat-id)}
+    python3 radar.py --questions-dir "questions/chats/$chat_id" questions list
 
-    python3 radar.py --questions-dir questions/groups/frontier-tech questions add "长上下文推理的显存占用能降多少？" --evidence "相同硬件和任务质量下的峰值显存、吞吐与延迟"
+    python3 radar.py --questions-dir "questions/chats/$chat_id" questions add "长上下文推理的显存占用能降多少？" --evidence "相同硬件和任务质量下的峰值显存、吞吐与延迟"
 
 每个问题在 `questions/` 中独立保存为 Markdown，首行为问题，其余为要找的证据。可编辑、移除或随项目共享。同时支持按群和个人分层隔离：
 

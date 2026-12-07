@@ -18,7 +18,7 @@ from radar import ROOT, tracking_questions
 
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-_ADD_QUESTION_RE = re.compile(r"^(?:添加关注|新增关注|关注问题|订阅关注)\s*[:：]?\s*(.*)$", re.S)
+_ADD_QUESTION_RE = re.compile(r"^(?:请(?:帮我)?|帮我)?(?:添加关注问题|新增关注问题|添加关注|新增关注|关注问题|订阅关注)\s*[:：]?\s*(.*)$", re.S)
 _REMOVE_QUESTION_RE = re.compile(r"^(?:删除关注|取消关注|移除关注)\s*[:：]?\s*(\d+)\s*$")
 _LOCAL_PREFIX_RE = re.compile(r"^本地[\s：:]+(.*)$", re.S)
 
@@ -89,6 +89,41 @@ def format_questions(chat_id="", chat_type="group", sender_id=""):
     return "\n".join(lines)
 
 
+def split_question(text):
+    if "\n" in text:
+        title, _, evidence = text.partition("\n")
+    elif "|" in text or "｜" in text:
+        title, evidence = re.split(r"[|｜]", text, maxsplit=1)
+    else:
+        title, evidence = text, ""
+    return title.strip(), evidence.strip()
+
+
+
+def question_stem(text):
+    return re.sub(r"[^\w-]+", "-", text, flags=re.UNICODE).strip("-_")[:24].rstrip("-") or "关注问题"
+
+
+def store_question(directory, stem, content):
+    # Publish complete files without replacing another question with the same short title.
+    temporary = directory / f".{uuid4().hex}.tmp"
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        number = 1
+        while True:
+            suffix = "" if number == 1 else f"-{number}"
+            path = directory / f"{stem}{suffix}.md"
+            try:
+                os.link(temporary, path)
+                return path
+            except FileExistsError:
+                if path.read_text(encoding="utf-8") == content:
+                    return path
+                number += 1
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def add_scoped_question(raw_body, *, chat_id="", chat_type="group", sender_id=""):
     scope_dir = scope_questions_dir(chat_id, chat_type, sender_id)
     if not scope_dir:
@@ -96,26 +131,17 @@ def add_scoped_question(raw_body, *, chat_id="", chat_type="group", sender_id=""
     text = raw_body.strip()
     if not text:
         return "请提供要关注的问题，例如：「添加关注 长上下文推理如何降低显存？ | 看峰值显存和吞吐」。"
-    if "\n" in text:
-        title, _, evidence = text.partition("\n")
-    elif "|" in text or "｜" in text:
-        title, evidence = re.split(r"[|｜]", text, maxsplit=1)
-    else:
-        title, evidence = text, ""
-    title, evidence = title.strip(), evidence.strip()
+    title, evidence = split_question(text)
     if not title:
         return "问题标题不能为空。"
     existing = tracking_questions(scope_dir) if scope_dir.is_dir() else []
     if any(item["question"].strip().casefold() == title.casefold() for item in existing):
         return f"「{title}」已经在{_scope_label(chat_type)}列表中。"
     scope_dir.mkdir(parents=True, exist_ok=True)
-    path = scope_dir / f"{time.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}.md"
     content = title + ("\n\n" + evidence if evidence else "") + "\n"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(content, encoding="utf-8")
-    temporary.replace(path)
-    total = len(existing) + 1
-    return f"已添加到{_scope_label(chat_type)}（第 {total} 条）：\n{title}"
+    path = store_question(scope_dir, question_stem(title), content)
+    index = sorted(scope_dir.glob("*.md")).index(path) + 1
+    return f"已添加到{_scope_label(chat_type)}（第 {index} 条）：\n{title}"
 
 
 def remove_scoped_question(index, *, chat_id="", chat_type="group", sender_id=""):
@@ -130,14 +156,37 @@ def remove_scoped_question(index, *, chat_id="", chat_type="group", sender_id=""
     return f"已从{_scope_label(chat_type)}移除第 {index} 条：\n{target['question']}"
 
 
+def format_sources():
+    sources = json.loads((ROOT / "sources.json").read_text(encoding="utf-8"))["sources"]
+    groups = {}
+    for name, spec in sources.items():
+        url = spec if isinstance(spec, str) else spec["url"]
+        if name.startswith("arXiv"):
+            group = "arXiv 学科订阅"
+        elif isinstance(spec, dict) and spec.get("format") == "github_repos":
+            group = "GitHub 主题搜索"
+        elif url.startswith("https://github.com/"):
+            group = "开源项目发布与主分支提交"
+        elif "blog" in name.lower():
+            group = "技术博客"
+        else:
+            group = "论文目录与其他来源"
+        groups.setdefault(group, []).append(f"- [{name}]({url})")
+    sections = [f"**PaperTrace 日报完整来源清单（{len(sources)} 个入口）**"]
+    for group, links in groups.items():
+        sections.append(f"**{group}（{len(links)}）**\n" + "\n".join(links))
+    return "\n\n".join(sections)
+
+
 def handle_question_command(question, *, chat_id="", chat_type="group", sender_id=""):
     stripped = question.strip()
     if stripped.casefold() == "help":
         return True, (
             "**PaperTrace 使用帮助**\n\n"
             "- `最新日报` 查看最近一期早报，也可以发关键词，例如 `算子优化`。\n"
+            "- `完整来源清单` 查看日报所有采集入口和链接。\n"
             "- `当前关注方向` 查看关注问题及编号。\n"
-            "- `添加关注 <问题> | <证据条件>` 新增问题，证据条件可省略。\n"
+            "- `添加关注 <问题> | <证据条件>` 保存问题，核查来源覆盖，并尝试补充可采集的入口。\n"
             "- `删除关注 <编号>` 移除对应问题。\n\n"
             "群聊里请先 @机器人，私聊可直接发送。"
         )
@@ -152,6 +201,12 @@ def handle_question_command(question, *, chat_id="", chat_type="group", sender_i
             int(remove_match.group(1)), chat_id=chat_id, chat_type=chat_type, sender_id=sender_id
         )
     query = stripped.rstrip("？?。！!").casefold()
+    if re.fullmatch(
+        r"(?:请|麻烦)?(?:帮我|给我)?(?:查看|看看|列出|发一下|发一份|发给我)?"
+        r"(?:完整的?)?(?:日报的?)?(?:来源清单|来源列表|数据源列表|信息源列表|来源|数据源|信息源)"
+        r"(?:有哪些|是什么)?(?:吧|吗)?|(?:日报)?(?:有哪些|都看哪些)来源", query
+    ):
+        return True, format_sources()
     if query in ("方向", "当前关注", "群关注") or any(
         term in query for term in ("关注方向", "关注什么", "追踪问题", "关注列表", "我的关注", "本群关注")
     ):
@@ -351,6 +406,10 @@ def dispatch_message(
         {"question": item["question"], "evidence": item.get("evidence", ""), "scope": "shared"}
         for item in shared
     ]
+    source_review = (dedicated_session and chat_type == "group" and local_hit
+                     and chat_id == os.environ.get("PAPERTRACE_SOURCE_DISCOVERY_CHAT_ID")
+                     and _ADD_QUESTION_RE.match(question.strip())
+                     and (local_reply.startswith("已添加到") or "已经在本群关注列表中" in local_reply))
     response = receive(
         chat_id,
         message_id,
@@ -358,9 +417,11 @@ def dispatch_message(
         local_reply,
         chat_type=chat_type,
         sender_id=sender_id,
-        force_local=local_hit,
+        force_local=local_hit and not source_review,
         scope_questions=effective_questions,
     )
+    if source_review:
+        return local_reply + "\n正在核查现有来源，稍后回复覆盖情况和补源结果。"
     if response is not None:
         return response
     if enable_ai and feishu_ai.is_configured():

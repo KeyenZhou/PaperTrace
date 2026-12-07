@@ -1,5 +1,17 @@
 {
   "sources": {
+    "DeepSeek 官方 API 更新日志": {
+      "url": "https://api-docs.deepseek.com/updates.md",
+      "format": "model_updates"
+    },
+    "GLM 官方模型发布记录": {
+      "url": "https://docs.z.ai/release-notes/new-released.md",
+      "format": "model_updates"
+    },
+    "Kimi 开放平台更新日志": {
+      "url": "https://platform.kimi.com/docs/changelog.md",
+      "format": "model_updates"
+    },
     "arXiv 人工智能": "https://rss.arxiv.org/atom/cs.AI",
     "arXiv 机器学习": "https://rss.arxiv.org/atom/cs.LG",
     "arXiv 分布式与并行计算": "https://rss.arxiv.org/atom/cs.DC",

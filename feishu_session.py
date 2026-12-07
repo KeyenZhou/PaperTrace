@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 
+import source_discovery
 import feishu_bot as bot
 from feishu_inbox import connect, finish, pending
 from radar import ROOT
@@ -83,6 +84,13 @@ class GroupSession:
         if row.get("response"):
             finish(mid, row["response"])
             return
+        add = bot._ADD_QUESTION_RE.match(row["question"].strip())
+        if add and self.chat == os.environ.get("PAPERTRACE_SOURCE_DISCOVERY_CHAT_ID"):
+            answer = self.review_sources(add.group(1).strip())
+            with closing(connect()) as db, db:
+                db.execute("UPDATE mentions SET response=? WHERE message_id=?", (answer, mid))
+            finish(mid, answer)
+            return
         # Refresh recent messages also when ordinary group events are unavailable.
         try:
             self.history()
@@ -120,6 +128,40 @@ class GroupSession:
             db.execute("UPDATE mentions SET response=? WHERE message_id=?", (answer, mid))
             db.execute("UPDATE codex_groups SET cursor=? WHERE chat=?", (cursor, self.chat))
         finish(mid, answer)
+
+    def review_sources(self, text):
+        title, evidence = bot.split_question(text)
+        directory = bot.scope_questions_dir(self.chat)
+
+        def current_path():
+            for item in bot.tracking_questions(directory):
+                if item["question"].casefold() == title.casefold():
+                    return directory / item["file"]
+            return None
+
+        if current_path() is None:
+            return "该关注问题已移除，已结束本次来源检查。"
+        try:
+            assessment = source_discovery.assess(ROOT, text)
+        except Exception:
+            logging.exception("Could not assess tracking question sources")
+            return "问题已保存。此次来源评估失败，可再次发送同一条添加关注指令重试。"
+        path = current_path()
+        if path is None:
+            return "该关注问题已移除，已结束本次来源检查。"
+        _, saved_evidence = bot.split_question(path.read_text().strip())
+        content = title + "\n\n" + (saved_evidence or evidence or assessment["evidence"]).strip() + "\n"
+        stem = bot.question_stem(assessment["short_name"] or title)
+        if path.stem == stem:
+            from daily_brief import write
+            write(path, content)
+        else:
+            new_path = bot.store_question(directory, stem, content)
+            path.unlink(missing_ok=True)
+            path = new_path
+        changes = source_discovery.add_sources(ROOT, assessment["items"])
+        return (f"已保存本群关注《{path.stem}》。\n\n" + assessment["coverage"] + "\n\n"
+                + ("\n".join(changes) if changes else "本次没有新增入口。"))
 
     def work(self):
         while True:

@@ -1,6 +1,10 @@
 """Portable, inspectable Atom paper-feed collector (Python 3.9+)."""
 import argparse
 import json
+import io
+import ipaddress
+import socket
+import subprocess
 import re
 import sys
 import time
@@ -8,7 +12,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
-from urllib.parse import urljoin, quote
+from urllib.parse import urljoin, quote, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 from uuid import uuid4
@@ -43,71 +47,131 @@ class Proceedings(HTMLParser):
             self.href = None
 
 
+def model_updates(markdown, url):
+    """Read dated sections from the vendors' published Markdown changelogs."""
+    dates = list(re.finditer(
+        r"^(?:## Date: (\d{4}-\d{2}-\d{2})|\*\*(\d{4}-\d{2}-\d{2}|\d{4}年\d{1,2}月)\*\*)[ \t]*$",
+        markdown, re.M,
+    ))
+    if not dates:
+        raise ValueError("模型更新日志未解析出日期")
+    page = url.removesuffix(".md")
+    rows = []
+    for index, match in enumerate(dates):
+        label = match.group(1) or match.group(2)
+        end = dates[index + 1].start() if index + 1 < len(dates) else len(markdown)
+        body = markdown[match.end():end].strip()
+        headings = re.findall(r"^### (.+)$", body, re.M)
+        title = " / ".join(headings) or next((line for line in body.splitlines() if line.strip()), "")
+        if not title:
+            raise ValueError("模型更新日志缺少条目标题：" + label)
+        if match.group(1):
+            link = page.rstrip("/") + "/#date-" + label
+        else:
+            link = page + "#" + quote(label)
+        month = re.fullmatch(r"(\d{4})年(\d{1,2})月", label)
+        updated = f"{month[1]}-{int(month[2]):02d}" if month else label
+        rows.append(dict(title=title, url=link, abstract=body, updated=updated, authors=[]))
+    return rows
+
+
+def public_source(url):
+    """Fetch public HTTPS sources using a checked, pinned address on every scan."""
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if (parsed.scheme != "https" or not host or not re.fullmatch(r"[a-z0-9.-]+", host)
+            or parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443)):
+        raise ValueError("需要公开 HTTPS 来源")
+    if parsed.netloc.lower() not in (host, host + ":443") or "\\" in url or any(ord(c) < 33 for c in url):
+        raise ValueError("来源地址格式无效")
+    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    ips = [ipaddress.ip_address(a[4][0]) for a in addresses]
+    if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
+        raise ValueError("来源不是公网地址")
+    ip = str(ips[0]) if ips[0].version == 4 else f"[{ips[0]}]"
+    # No redirects or proxy. Keep TLS hostname validation and cap response size.
+    p = subprocess.run(["curl", "-q", "-gfsS", "--proto", "=https", "--noproxy", "*",
+                        "--resolve", f"{host}:443:{ip}", "--max-time", "20",
+                        "--max-filesize", "8388608", "-A", "PaperTrace/1.1", "--", url],
+                       capture_output=True)
+    if p.returncode:
+        raise OSError("公开来源读取失败，curl 状态码 " + str(p.returncode))
+    return io.BytesIO(p.stdout)
+
+
 def fetch(url, kind="feed"):
+    if kind.startswith("public_"):
+        with public_source(url) as response:
+            return parse_source(response, url, kind[len("public_"):])
     request = Request(url, headers={"User-Agent": "PaperTrace/1.1"})
     with urlopen(request, timeout=20) as response:
-        resolved = response.geturl()
-        if kind == "github_repos":
-            data = json.load(response)
-            if data["incomplete_results"]:
-                raise ValueError("GitHub 搜索返回不完整结果，请重试")
-            rows = []
-            for repo in data["items"]:
-                rows.append(dict(title=repo["full_name"], url=repo["html_url"],
-                                 abstract=repo.get("description") or "", authors=[repo["owner"]["login"]],
-                                 updated=repo["pushed_at"], created=repo["created_at"],
-                                 topics=repo.get("topics", []), kind="repository"))
-            return resolved, None, rows
-        if kind == "mlsys":
-            page = Proceedings(resolved)
-            page.feed(response.read().decode())
-            page.close()
-            if not page.rows:
-                raise ValueError("会议目录未解析出论文链接")
-            return resolved, None, page.rows
-        if kind == "hf":
-            rows = []
-            for item in json.load(response):
-                paper = item["paper"]
-                rows.append(dict(title=paper["title"], url="https://arxiv.org/abs/" + paper["id"],
-                                 abstract=paper.get("summary", ""), updated=paper.get("publishedAt"),
-                                 authors=[a["name"] for a in paper.get("authors", [])]))
-            return resolved, None, rows
-        if kind == "openreview":
-            rows = []
-            for note in json.load(response)["notes"]:
-                content = note["content"]
-                rows.append(dict(title=content["title"]["value"], authors=content.get("authors", {}).get("value", []),
-                                 abstract=content.get("abstract", {}).get("value", ""), updated=note.get("tmdate"),
-                                 url="https://openreview.net/forum?id=" + quote(note["id"])))
-            return resolved, None, rows
-        if kind != "feed":
-            raise ValueError("未知格式 " + kind)
-        root = ET.parse(response).getroot()
-        if root.tag == "rss" and root.find("channel") is not None:
-            channel = root.find("channel")
-            rows = []
-            for item in channel.findall("item"):
-                title, link = item.findtext("title"), item.findtext("link")
-                if not title or not link:
-                    raise ValueError("RSS 条目缺少标题或链接")
-                rows.append(dict(title=title, url=link, abstract=item.findtext("description", ""),
-                                 updated=item.findtext("pubDate"), authors=[]))
-            return resolved, channel.findtext("lastBuildDate"), rows
-        if root.tag != ATOM + "feed":
-            raise ValueError("响应格式不是 Atom 或 RSS")
-        papers = []
-        for entry in root.findall(ATOM + "entry"):
-            def field(key):
-                return " ".join(entry.findtext(ATOM + key, "").split())
-            link = next((a.get("href") for a in entry.findall(ATOM + "link")
-                         if a.get("rel", "alternate") == "alternate"), None)
-            if not link or not field("title"):
-                raise ValueError("条目缺少标题或链接")
-            papers.append(dict(title=field("title"), url=link, abstract=field("summary") or field("content"),
-                               updated=field("updated"), authors=[
-                                   a.text for a in entry.findall(ATOM + "author/" + ATOM + "name")]))
-        return response.geturl(), root.findtext(ATOM + "updated"), papers
+        return parse_source(response, response.geturl(), kind)
+
+
+def parse_source(response, resolved, kind):
+    if kind == "model_updates":
+        return resolved, None, model_updates(response.read().decode("utf-8-sig"), resolved)
+    if kind == "github_repos":
+        data = json.load(response)
+        if data["incomplete_results"]:
+            raise ValueError("GitHub 搜索返回不完整结果，请重试")
+        rows = []
+        for repo in data["items"]:
+            rows.append(dict(title=repo["full_name"], url=repo["html_url"],
+                             abstract=repo.get("description") or "", authors=[repo["owner"]["login"]],
+                             updated=repo["pushed_at"], created=repo["created_at"],
+                             topics=repo.get("topics", []), kind="repository"))
+        return resolved, None, rows
+    if kind == "mlsys":
+        page = Proceedings(resolved)
+        page.feed(response.read().decode())
+        page.close()
+        if not page.rows:
+            raise ValueError("会议目录未解析出论文链接")
+        return resolved, None, page.rows
+    if kind == "hf":
+        rows = []
+        for item in json.load(response):
+            paper = item["paper"]
+            rows.append(dict(title=paper["title"], url="https://arxiv.org/abs/" + paper["id"],
+                             abstract=paper.get("summary", ""), updated=paper.get("publishedAt"),
+                             authors=[a["name"] for a in paper.get("authors", [])]))
+        return resolved, None, rows
+    if kind == "openreview":
+        rows = []
+        for note in json.load(response)["notes"]:
+            content = note["content"]
+            rows.append(dict(title=content["title"]["value"], authors=content.get("authors", {}).get("value", []),
+                             abstract=content.get("abstract", {}).get("value", ""), updated=note.get("tmdate"),
+                             url="https://openreview.net/forum?id=" + quote(note["id"])))
+        return resolved, None, rows
+    if kind != "feed":
+        raise ValueError("未知格式 " + kind)
+    root = ET.parse(response).getroot()
+    if root.tag == "rss" and root.find("channel") is not None:
+        channel = root.find("channel")
+        rows = []
+        for item in channel.findall("item"):
+            title, link = item.findtext("title"), item.findtext("link")
+            if not title or not link:
+                raise ValueError("RSS 条目缺少标题或链接")
+            rows.append(dict(title=title, url=link, abstract=item.findtext("description", ""),
+                             updated=item.findtext("pubDate"), authors=[]))
+        return resolved, channel.findtext("lastBuildDate"), rows
+    if root.tag != ATOM + "feed":
+        raise ValueError("响应格式不是 Atom 或 RSS")
+    papers = []
+    for entry in root.findall(ATOM + "entry"):
+        def field(key):
+            return " ".join(entry.findtext(ATOM + key, "").split())
+        link = next((a.get("href") for a in entry.findall(ATOM + "link")
+                     if a.get("rel", "alternate") == "alternate"), None)
+        if not link or not field("title"):
+            raise ValueError("条目缺少标题或链接")
+        papers.append(dict(title=field("title"), url=link, abstract=field("summary") or field("content"),
+                           updated=field("updated"), authors=[
+                               a.text for a in entry.findall(ATOM + "author/" + ATOM + "name")]))
+    return resolved, root.findtext(ATOM + "updated"), papers
 
 
 def classify(paper, topics):

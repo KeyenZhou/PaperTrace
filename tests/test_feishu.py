@@ -179,6 +179,53 @@ class FeishuBotTests(unittest.TestCase):
         for example in ("最新日报", "当前关注方向", "添加关注", "删除关注"):
             self.assertIn(example, reply)
 
+    def test_group_sources_uses_live_config(self):
+        config = self.root / "sources.json"
+        config.write_text('{"sources":{"A":"https://a.test","B":{"url":"https://b.test","format":"hf"}}}')
+        reply = feishu_bot.dispatch_message("oc_test", "group", "ou_test", "om_sources",
+                                            "请发一下完整来源清单？", dedicated_session=True)
+        self.assertIn("2 个入口", reply)
+        self.assertIn("[A](https://a.test)", reply)
+        self.assertIn("[B](https://b.test)", reply)
+        config.write_text('{"sources":{"C":"https://c.test"}}')
+        self.assertIn("[C](https://c.test)", feishu_bot.answer("日报来源有哪些？"))
+
+    def test_source_discovery_is_queued_for_the_group_session(self):
+        question = "请检索示例编译器的发布订阅，并补充到来源清单"
+        reply = feishu_bot.dispatch_message("oc_test", "group", "ou_test", "om_discovery",
+                                            question, dedicated_session=True, enable_ai=False)
+        self.assertIsNone(reply)
+        self.assertEqual(feishu_inbox.pending(chat_id="oc_test")[0]["question"], question)
+
+    def test_group_add_assesses_coverage_and_checks_sources(self):
+        import json
+        import source_discovery
+        import feishu_session
+
+        config = self.root / "sources.json"
+        config.write_text('{"sources":{"已配置":"https://example.org/old"}}')
+        with mock.patch.dict(os.environ, PAPERTRACE_SOURCE_DISCOVERY_CHAT_ID="oc_test"):
+            ack = feishu_bot.dispatch_message("oc_test", "group", "ou_test", "om_sources_add",
+                                              "新增关注问题 模型何时发布？ | 比较公告", dedicated_session=True)
+            self.assertIn("正在核查", ack)
+            row, = feishu_inbox.pending(chat_id="oc_test")
+            proposals = [{"name": name, "url": "https://example.org/" + suffix, "format": "feed"}
+                         for name, suffix in [("已有", "old"), ("失效", "bad"), ("官方公告", "feed")]]
+            decision = dict(short_name="模型发布", evidence="发布时间", coverage="现有入口覆盖不足。", items=proposals)
+            with mock.patch.object(feishu_session, "ROOT", self.root), \
+                 mock.patch.object(source_discovery, "assess", return_value=decision), \
+                 mock.patch.object(source_discovery, "fetch", side_effect=[
+                     ValueError("bad"), (None, None, [{"title":"v1","url":"https://example.org/v1"}])]), \
+                 mock.patch.object(feishu_session, "finish") as send:
+                feishu_session.GroupSession("oc_test").reply(row)
+        qs, _ = feishu_bot.scoped_questions("oc_test")
+        self.assertEqual([(q["file"], q["evidence"]) for q in qs], [("模型发布.md", "比较公告")])
+        self.assertEqual(set(json.loads(config.read_text())["sources"]), {"已配置", "官方公告"})
+        mid, reply = send.call_args.args
+        self.assertEqual(mid, "om_sources_add")
+        self.assertIn("试扫 1 条", reply)
+        self.assertIn("未加入「失效」", reply)
+
     def test_answer_chinese_and_english_queries(self):
         full = feishu_bot.answer("最新日报")
         self.assertIn("PaperTrace 研究日报", full)

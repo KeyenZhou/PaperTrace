@@ -4,7 +4,7 @@
 
 ## 从扫描到日报
 
-1. 执行 `python3 radar.py plan` 检查来源名称、实际 URL、搜索条件和主题词。为「前沿技术追踪」执行 plan、questions list 和 review 时，在子命令前传入 `--questions-dir questions/groups/frontier-tech`。其他群使用各自的群 ID。配置文件和问题目录可随项目迁移；全局参数 `--config`、`--questions-dir` 放在子命令之前。
+1. 执行 `python3 radar.py plan` 检查来源名称、实际 URL、搜索条件和主题词。为「前沿技术追踪」执行 plan、questions list 和 review 时，在子命令前传入 `--questions-dir questions/chats/<chat_id>`。取目标飞书群的会话 ID。配置文件和问题目录可随项目迁移；全局参数 `--config`、`--questions-dir` 放在子命令之前。
 2. 扫描前记下前一次成功写入的 runs/*.json。运行 `python3 radar.py scan`，以末行「审计文件」后的路径识别本次文件。可用 `scan --out DIR` 指定输出目录。退出码 1 且有新文件代表部分源失败；检查来源表后继续处理其余材料。无新文件则报告运行失败。
 3. 执行 `python3 radar.py audit CURRENT --sources` 查看每个实际入口的条数或错误。下文命令的 CURRENT 和 PREVIOUS 替换成具体 JSON 路径，首次运行省略 --previous 及其参数。
 4. 执行 `python3 radar.py review CURRENT --previous PREVIOUS --group all --limit 20`。读取 items，按 next_offset 传入下一页的 --offset，直到返回 null。输入太大时降低 --limit。需要分别审阅命中和未命中组时用 matched、unmatched，各自从 0 开始，分别计数。对待审部分明示范围。
@@ -31,6 +31,6 @@
 
 ## 扩充来源与验证
 
-在 sources.json 的 sources 中添加唯一的人类可读名称。Atom/RSS 使用 URL 字符串；结构化入口使用含 url、format 的对象。现有适配器支持 mlsys、openreview、hf、github_repos，后者读取 GitHub 搜索返回的 items。任意网页需要与其结构匹配的解析器。
+在 sources.json 的 sources 中添加唯一的人类可读名称。Atom/RSS 使用 URL 字符串；结构化入口使用含 url、format 的对象。现有适配器支持 mlsys、openreview、hf、github_repos 和 model_updates。github_repos 读取 GitHub 搜索返回的 items。model_updates 按官方日志中的日期分段；Kimi 的条目按月归档，具体上线日需核对该条原文。任意网页需要与其结构匹配的解析器。
 
 先用只包含待验证入口和原有 topics 的临时配置执行 `python3 radar.py --config CONFIG scan --out DIR`。再用 audit 核对条数与错误，通过 review 检查条目的可点链接、时间和说明。之后用正式配置运行，保留早期扫描供回查。
