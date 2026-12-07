@@ -132,6 +132,15 @@ def remove_scoped_question(index, *, chat_id="", chat_type="group", sender_id=""
 
 def handle_question_command(question, *, chat_id="", chat_type="group", sender_id=""):
     stripped = question.strip()
+    if stripped.casefold() == "help":
+        return True, (
+            "**PaperTrace 使用帮助**\n\n"
+            "- `最新日报` 查看最近一期早报，也可以发关键词，例如 `算子优化`。\n"
+            "- `当前关注方向` 查看关注问题及编号。\n"
+            "- `添加关注 <问题> | <证据条件>` 新增问题，证据条件可省略。\n"
+            "- `删除关注 <编号>` 移除对应问题。\n\n"
+            "群聊里请先 @机器人，私聊可直接发送。"
+        )
     add_match = _ADD_QUESTION_RE.match(stripped)
     if add_match:
         return True, add_scoped_question(
@@ -325,10 +334,15 @@ def dispatch_message(
     ai_executor=None,
     enable_ai=True,
     finish_fn=None,
+    dedicated_session=False,
 ):
-    local_hit, local_reply, report_body = answer_local(
-        question, chat_id=chat_id, chat_type=chat_type, sender_id=sender_id
-    )
+    if dedicated_session and question.strip().casefold() not in ("", "日报", "最新日报", "今日日报", "help") and not _LOCAL_PREFIX_RE.match(question.strip()):
+        local_hit, local_reply = handle_question_command(question, chat_id=chat_id, chat_type=chat_type, sender_id=sender_id)
+        report_body = ""
+    else:
+        local_hit, local_reply, report_body = answer_local(
+            question, chat_id=chat_id, chat_type=chat_type, sender_id=sender_id
+        )
     custom, shared = scoped_questions(chat_id=chat_id, chat_type=chat_type, sender_id=sender_id)
     effective_questions = [
         {"question": item["question"], "evidence": item.get("evidence", ""), "scope": "custom"}
@@ -378,7 +392,7 @@ def dispatch_message(
     return None
 
 
-def listen_cli(chats=None, allow_dm=True, enable_ai=True):
+def listen_cli(chats=None, allow_dm=True, enable_ai=True, session=None):
     allowed = _normalize_chat_ids(chats)
     cli = cli_binary()
     info = subprocess.check_output([cli, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot"])
@@ -391,6 +405,8 @@ def listen_cli(chats=None, allow_dm=True, enable_ai=True):
                     for raw in stream.stdout:
                         try:
                             event = json.loads(raw)
+                            if session is not None:
+                                session.observe(event)
                             msg = incoming_message(event, allowed, bot, allow_dm=allow_dm)
                             if msg is None:
                                 continue
@@ -401,6 +417,7 @@ def listen_cli(chats=None, allow_dm=True, enable_ai=True):
                                 msg["sender_id"],
                                 message_id,
                                 msg["question"],
+                                dedicated_session=session is not None,
                                 ai_executor=ai_executor,
                                 enable_ai=enable_ai,
                             )

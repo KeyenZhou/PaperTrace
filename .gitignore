@@ -16,3 +16,7 @@ __pycache__/
 # Desktop metadata
 .DS_Store
 Thumbs.db
+
+# Local chat bindings and editorial notes
+/questions/chats/oc_*
+/reports/*-notes.md

@@ -22,9 +22,11 @@ plan 离线展示源和命中词。scan 读取配置中的 Atom、RSS、论文�
 
 ## 团队追踪问题
 
-运行 `python3 radar.py questions list` 查看公共问题和证据条件。例如：
+「前沿技术追踪」的定时早报及飞书群内问答使用同一份群专属问题。部署时通过环境变量 `PAPERTRACE_CHAT_ID` 或本地文件 `runs/daily-chat-id` 指定目标群，并将 `questions/chats/<chat_id>` 链接到 `../groups/frontier-tech`。查看或新增该群问题：
 
-    python3 radar.py questions add "长上下文推理的显存占用能降多少？" --evidence "相同硬件和任务质量下的峰值显存、吞吐与延迟"
+    python3 radar.py --questions-dir questions/groups/frontier-tech questions list
+
+    python3 radar.py --questions-dir questions/groups/frontier-tech questions add "长上下文推理的显存占用能降多少？" --evidence "相同硬件和任务质量下的峰值显存、吞吐与延迟"
 
 每个问题在 `questions/` 中独立保存为 Markdown，首行为问题，其余为要找的证据。可编辑、移除或随项目共享。同时支持按群和个人分层隔离：
 
@@ -43,6 +45,7 @@ plan 离线展示源和命中词。scan 读取配置中的 Atom、RSS、论文�
 
 保持进程运行。在群内 `@机器人` 或直接私聊机器人（私聊无需 `@`），支持以下本地即时指令：
 
+- 查看指令：`help`
 - 查询关注：`当前关注方向`、`本群关注`、`我的关注`、`追踪问题`
 - 自助管理：`添加关注 <问题>`、`添加关注 <问题> | <证据条件>`、`删除关注 <编号>`（群内维护本群问题，私聊维护个人问题，不会误删公共默认问题）
 - 检索日报：`最新日报`、空 `@机器人`、或中英文关键词（如 `算子优化`、`昇腾`、`Agent 评测`）；命中日报条目时**立即本地回复**。优先读取 `reports/chats/<chat_id>/YYYY-MM-DD.md`（私聊为 `reports/users/<open_id>/YYYY-MM-DD.md`），不存在时回退到公共日报 `reports/YYYY-MM-DD.md`

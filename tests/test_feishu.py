@@ -167,6 +167,18 @@ class FeishuBotTests(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
+    def test_mentioned_help_replies_locally(self):
+        event = {
+            "chat_id": "oc_group", "chat_type": "group", "message_id": "om_help",
+            "sender_type": "user", "sender_id": "ou_user", "content": "@_user_1 HELP ",
+            "mentions": [{"id": "ou_bot", "key": "@_user_1"}],
+        }
+        msg = feishu_bot.incoming_message(event, None, "ou_bot")
+        with mock.patch.object(feishu_bot.feishu_ai, "is_configured", side_effect=AssertionError):
+            reply = feishu_bot.dispatch_message(**msg)
+        for example in ("最新日报", "当前关注方向", "添加关注", "删除关注"):
+            self.assertIn(example, reply)
+
     def test_answer_chinese_and_english_queries(self):
         full = feishu_bot.answer("最新日报")
         self.assertIn("PaperTrace 研究日报", full)
