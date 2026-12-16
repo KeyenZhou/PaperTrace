@@ -14,6 +14,10 @@ plan 离线展示源和命中词。scan 读取配置中的 Atom、RSS、论文�
 
 ## AI 审阅
 
+早报的自动入口是 daily_brief.py。固定源扫描后，discovery.py 对当前群的每个关注问题分别检索当日及前两天的公开进展。国内技术新闻可提供线索，重要结论须追溯项目文档或论文。算子智能体和国产推理重点候选可直接进入复核。检索与初筛结果按原文链接合并，再由编辑按事件复核。每次检索的成功、失败和候选见 runs/daily/日期/discovery.json 及本地底稿。固定扫描未生成新文件或无可用材料时停止。
+
+每小时运行 model_alerts.py。模型发布和技术突破分别联网核查，技术方向包括 Agent、算子及推理。sources.json 中启用 hourly 的入口同时参与两种频率的扫描。新增技术监控首轮只建基线。每轮快讯审计位于 runs/model-alerts/日期/时间，review.json 为模型核查，tech-review.json 为技术核查，失败有对应的 error 文件。技术快讯只允许已核实的项目原文、论文或授权的官方站点，媒体单条报道不能触发发送。
+
 扫描完成后，将本次审计文件交给 Codex、WorkBuddy 或其他 AI，按批读取带原文链接和来源状态的 JSON。例如：
 
     python3 radar.py review runs/20261123T080819Z-58e38d9d.json --group matched --limit 10

@@ -197,6 +197,30 @@ class FeishuBotTests(unittest.TestCase):
         self.assertIsNone(reply)
         self.assertEqual(feishu_inbox.pending(chat_id="oc_test")[0]["question"], question)
 
+    def test_group_session_search_only_for_questions(self):
+        import feishu_session
+
+        tid = "11111111-2222-3333-4444-555555555555"
+        output = (f'{{"type":"thread.started","thread_id":"{tid}"}}\n'
+                  '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n'
+                  '{"type":"turn.completed"}\n')
+        session = feishu_session.GroupSession("oc_test")
+        with mock.patch.object(feishu_session.subprocess, "run", return_value=mock.Mock(stdout=output)) as run, \
+             mock.patch.object(session, "history"), mock.patch.object(feishu_bot, "latest_report", return_value=None), \
+             mock.patch.object(feishu_session, "finish") as finish:
+            session.prepare()
+            session.reply(dict(message_id="om_test", question="今天有什么新论文？",
+                               sender_id="ou_test", tracking_questions=[]))
+        init, reply = [call.args[0] for call in run.call_args_list]
+        self.assertIn('web_search="disabled"', init)
+        self.assertIn('web_search="live"', reply)
+        self.assertEqual(reply[-3:], ["resume", tid, "-"])
+        for args in (init, reply):
+            self.assertEqual(args[args.index("--model") + 1], "gpt-6.3-astra")
+            self.assertIn('model_reasoning_effort="high"', args)
+            self.assertIn("model_auto_compact_token_limit=48000", args)
+        finish.assert_called_once_with("om_test", "ok")
+
     def test_group_add_assesses_coverage_and_checks_sources(self):
         import json
         import source_discovery

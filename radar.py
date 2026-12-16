@@ -1,5 +1,6 @@
 """Portable, inspectable Atom paper-feed collector (Python 3.9+)."""
 import argparse
+import html
 import json
 import io
 import ipaddress
@@ -105,10 +106,82 @@ def fetch(url, kind="feed"):
             return parse_source(response, url, kind[len("public_"):])
     request = Request(url, headers={"User-Agent": "PaperTrace/1.1"})
     with urlopen(request, timeout=20) as response:
-        return parse_source(response, response.geturl(), kind)
+        result = parse_source(response, response.geturl(), kind)
+    if kind == "aitnt":
+        enrich_news(result[2])
+    return result
+
+
+class NewsLinks(HTMLParser):
+    """Extract article links from the AITNT list, ignoring menus and images."""
+    def __init__(self, base):
+        super().__init__()
+        self.base = base
+        self.rows = {}
+        self.link = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            url = urljoin(self.base, dict(attrs).get("href") or "")
+            self.link = url if re.fullmatch(r"https://(?:www\.)?aitntnews\.com/newDetail\.html\?newId=\d+", url) else None
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.link:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.link:
+            title = " ".join("".join(self.parts).split())
+            if len(title) >= 8 and "交流群" not in title:
+                self.rows[self.link] = dict(title=title, url=self.link, abstract="", updated=None, authors=[])
+            self.link = None
+
+
+def enrich_news(rows):
+    """Keep headlines even when individual article pages cannot be read."""
+    pattern = re.compile(r"算子|昇腾|推理|kernel|清程|赤兔|智能体|agent|token/s", re.I)
+    matches = [r for r in rows if pattern.search(r["title"])]
+    matches.sort(key=lambda r: not re.search("算子|昇腾|清程|赤兔|kernel", r["title"], re.I))
+    for row in matches[:6]:
+        try:
+            request = Request(row["url"], headers={"User-Agent": "PaperTrace/1.1"})
+            with urlopen(request, timeout=6) as article:
+                page = article.read(1_500_000).decode("utf-8", "ignore")
+        except (OSError, HTTPException, ValueError):
+            continue
+        published = re.search(r'"datePublished"\s*:\s*"([^"]+)"', page)
+        if published:
+            row["updated"] = published[1]
+        page = page.partition("AITNT资源拓展")[0]
+        paragraphs = re.findall(r"<p\b[^>]*>(.*?)</p>", page, re.S | re.I)
+        text = [html.unescape(re.sub("<[^>]+>", "", p)).strip() for p in paragraphs]
+        relevant = [p for p in text if pattern.search(p)]
+        relevant.sort(key=lambda p: not re.search("kernel|算子优化智能体|复现测试", p, re.I))
+        row["abstract"] = "\n".join(relevant)[:2000]
+        row["links"] = list(dict.fromkeys(re.findall(
+            r"https://(?:github\.com/[\w.-]+/[\w.-]+/(?:blob|releases|commit)/[\w./-]+|"
+            r"arxiv\.org/(?:abs|html)/[\d.v]+)", "\n".join(text))))[:5]
 
 
 def parse_source(response, resolved, kind):
+    if kind == "aitnt":
+        parser = NewsLinks(resolved)
+        parser.feed(response.read().decode())
+        parser.close()
+        if not parser.rows:
+            raise ValueError("资讯列表未解析出文章链接")
+        return resolved, None, list(parser.rows.values())
+    if kind == "github_commits":
+        rows = []
+        for entry in json.load(response):
+            commit = entry["commit"]
+            headline, _, details = commit["message"].partition("\n")
+            rows.append(dict(title=headline, url=entry["html_url"], abstract=details.strip()[:2500],
+                             updated=commit["committer"]["date"], authors=[commit["author"]["name"]]))
+        if not rows:
+            raise ValueError("仓库未返回提交")
+        return resolved, None, rows
     if kind == "model_updates":
         return resolved, None, model_updates(response.read().decode("utf-8-sig"), resolved)
     if kind == "github_repos":

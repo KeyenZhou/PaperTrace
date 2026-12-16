@@ -1,5 +1,50 @@
 {
   "sources": {
+    "量子位 · 技术新闻": {
+      "format": "feed",
+      "url": "https://www.qbitai.com/feed",
+      "hourly": true
+    },
+    "雷峰网 · AI 科技评论及科技报道": {
+      "format": "feed",
+      "url": "https://www.leiphone.com/feed",
+      "hourly": true
+    },
+    "AITNT · 国内技术报道（含机器之心转载）": {
+      "format": "aitnt",
+      "url": "https://www.aitntnews.com/",
+      "hourly": true
+    },
+    "清程极智 · 赤兔 Chitu 提交": {
+      "url": "https://api.github.com/repos/thu-pacman/chitu/commits?per_page=15",
+      "format": "github_commits",
+      "hourly": true
+    },
+    "清程极智 · 赤兔部署文档 提交": {
+      "url": "https://api.github.com/repos/thu-pacman/chitu/commits?per_page=15&path=docs%2Fzh",
+      "format": "github_commits",
+      "hourly": true
+    },
+    "KernelBench · 算子生成评测 提交": {
+      "url": "https://api.github.com/repos/ScalingIntelligence/KernelBench/commits?per_page=15",
+      "format": "github_commits",
+      "hourly": true
+    },
+    "昇腾 · vLLM-Ascend 提交": {
+      "url": "https://api.github.com/repos/vllm-project/vllm-ascend/commits?per_page=15",
+      "format": "github_commits",
+      "hourly": true
+    },
+    "昇腾 · MindSpeed 提交": {
+      "url": "https://api.github.com/repos/Ascend/MindSpeed/commits?per_page=15",
+      "format": "github_commits",
+      "hourly": true
+    },
+    "NVIDIA · cuTile Python 提交": {
+      "url": "https://api.github.com/repos/NVIDIA/cutile-python/commits?per_page=15",
+      "format": "github_commits",
+      "hourly": true
+    },
     "DeepSeek 官方 API 更新日志": {
       "url": "https://api-docs.deepseek.com/updates.md",
       "format": "model_updates"
@@ -74,6 +119,17 @@
   },
   "topics": {
     "算子与 GPU": [
+      "KernelMan",
+      "Kernel Man",
+      "KernelBench",
+      "CANNBench",
+      "CANN Bench",
+      "kernel agent",
+      "AI kernel generation",
+      "清程极智",
+      "赤兔",
+      "Chitu",
+      "算子智能体",
       "CUDA",
       "Triton",
       "TileLang",
